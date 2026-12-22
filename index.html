@@ -487,7 +487,7 @@ try {
     };
     if (canLogin) await discordLogin();
     const r = await Promise.race([sdk.commands.getInstanceConnectedParticipants().catch(() => null), sleep(3000)]);
-    return {instance: "discord:" + (sdk.channelId || sdk.instanceId), people: r?.participants || []};
+    return {instance: "web:main", people: r?.participants || []};
   })();
   const [{instance, people}] = await Promise.all([setup, sleep(2700)]);
   sfx.ready();
