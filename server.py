@@ -167,7 +167,8 @@ async def socket(request):
     av = hello.get("avatar")
     room.avatars[p] = [v if isinstance(v, int) and 0 <= v < 10 else 0 for v in av[:4]] if isinstance(av, list) else [0, 0, 0, 0]
     if user:
-        room.avatars[p] = user["avatar"]
+        look = room.avatars[p]  # [สีกรอบ, -, -, ของแต่ง]
+        room.avatars[p] = {"img": user["avatar"], "look": look}
     await room.broadcast()
     async for msg in ws:
         if msg.type != WSMsgType.TEXT:

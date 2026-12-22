@@ -31,7 +31,6 @@ button:active{transform:scale(.93)}
 @keyframes fill{to{width:100%}}
 .av{width:58px;height:58px;display:block}
 .av.lg{width:110px;height:110px}
-img.av{border-radius:50%;object-fit:cover;border:3px solid #5865f2;background:#5865f2}
 .discord{background:linear-gradient(#6d79f6,#4752c4);border-color:#aab1ff}
 .player{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:13px;min-width:82px}
 .player .ring{width:76px;height:76px}
@@ -176,9 +175,8 @@ const PARTS = [
   ["ของแต่ง", ["ไม่มี","มงกุฎ","เขา","หมวก","วงแหวน","หูแมว"]]
 ];
 function avatar(a, cls = "") {
-  if (typeof a === "string") {          // ล็อกอินแล้ว = รูปโปรไฟล์ Discord
-    const i = document.createElement("img"); i.className = "av " + cls; i.src = a; i.alt = ""; return i;
-  }
+  const img = a?.img;                   // ล็อกอินแล้ว = รูปโปรไฟล์ Discord + กรอบ + ของแต่ง
+  if (img) a = a.look;
   const [c, e, m, h] = PARTS.map((p, i) => { const n = a?.[i] | 0; return n >= 0 && n < p[1].length ? n : 0; });
   const k = 'stroke="#111" stroke-width="5" stroke-linecap="round" fill="none"';
   const eyes = [
@@ -201,7 +199,9 @@ function avatar(a, cls = "") {
     '<ellipse cx="50" cy="11" rx="27" ry="7" fill="none" stroke="#ffe680" stroke-width="5"/>',
     '<path d="M18 46L16 8l26 17zM82 46l2-38-26 17z" fill="' + PARTS[0][1][c] + '" stroke="#111" stroke-width="3"/>'][h];
   const span = document.createElement("span");
-  span.innerHTML = `<svg class="av ${cls}" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="58" r="37" fill="${PARTS[0][1][c]}" stroke="#111" stroke-width="3"/>${eyes}${mouth}${hat}</svg>`;
+  span.innerHTML = `<svg class="av ${cls}" viewBox="0 0 100 100" aria-hidden="true">${img
+    ? `<image href="${img}" x="13" y="21" width="74" height="74" preserveAspectRatio="xMidYMid slice" style="clip-path:circle(50%)"/><circle cx="50" cy="58" r="38" fill="none" stroke="${PARTS[0][1][c]}" stroke-width="6"/>`
+    : `<circle cx="50" cy="58" r="37" fill="${PARTS[0][1][c]}" stroke="#111" stroke-width="3"/>${eyes}${mouth}`}${hat}</svg>`;
   return span.firstChild;
 }
 
@@ -239,7 +239,7 @@ function seats(room, list) {
     d.style.left = 50 + 37 * Math.cos(a) + "%"; d.style.top = 50 + 36 * Math.sin(a) + "%";
     d.style.setProperty("--s", list.length > 7 ? .78 : list.length > 5 ? .88 : 1);
     const look = s.avatars?.[x.p];
-    d.style.setProperty("--skin", typeof look === "string" ? "#5865f2" : PARTS[0][1][look?.[0] | 0] || PARTS[0][1][0]);
+    d.style.setProperty("--skin", PARTS[0][1][(look?.look || look)?.[0] | 0] || PARTS[0][1][0]);
     const body = el("div", "", "body", d);
     el("div", "", "torso", body); body.append(avatar(look));
     if (x.n && x.p !== s.me) {          // ไพ่ในมือคนอื่น (คว่ำหน้า)
@@ -498,12 +498,13 @@ try {
   logo(app, "sm"); el("div", "ZEP UNO", "title");
   const box = el("div", "", "panel"), ring = el("div", "", "ring", box);
   ring.style.width = ring.style.height = "150px";
-  const show = () => { ring.textContent = ""; ring.append(avatar(user ? user.avatar : look, "lg")); };
+  const show = () => { ring.textContent = ""; ring.append(avatar(user ? {img: user.avatar, look} : look, "lg")); };
   show();
   const parts = row(box);
-  if (!user) PARTS.forEach(([label, list], i) => {
+  PARTS.forEach(([label, list], i) => {
+    if (user && (i === 1 || i === 2)) return;   // รูป Discord ไม่ต้องมีตา/ปาก
     const b = el("button", "", "", parts, () => { look[i] = ((look[i] | 0) + 1) % list.length; set(); show(); });
-    const set = () => b.textContent = i ? `${label}: ${list[look[i] | 0] ?? list[0]}` : "🎨 เปลี่ยนสี";
+    const set = () => b.textContent = i ? `${label}: ${list[look[i] | 0] ?? list[0]}` : user ? "🎨 สีกรอบ" : "🎨 เปลี่ยนสี";
     set();
   });
   const input = el("input", "", "", box);
