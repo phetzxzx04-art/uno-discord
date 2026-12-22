@@ -4,6 +4,8 @@ from uno import Game
 
 CID = os.environ.get("CLIENT_ID", "1576784034892087337").strip()
 TURN = 90
+CATCH_DELAY = 3
+IDLE_RESET = 600  # ห้องว่างเกิน 10 นาที เริ่มห้องรอใหม่
 rooms = {}
 
 
@@ -11,12 +13,14 @@ class Room:
     def __init__(self):
         self.socks, self.names, self.game = {}, {}, None
         self.avatars = {}
+        self.caught, self.lock, self.empty_since = None, 0, 0
         self.log, self.deadline, self.timer = "รอเพื่อนเข้าห้อง", 0, None
 
     def state(self, p):
         g = self.game
         s = {"me": p, "names": self.names, "log": self.log, "host": next(iter(self.socks), None),
-             "lobby": list(self.socks), "avatars": self.avatars}
+             "lobby": list(self.socks), "avatars": self.avatars,
+             "caught": self.caught}
         if g:
             mine = p in g.hands
             s["game"] = {
@@ -67,6 +71,8 @@ class Room:
             return self.restart_timer()
         if not g or g.winner or p not in g.hands:
             raise ValueError("ตอนนี้ทำไม่ได้")
+        if time.time() < self.lock:
+            raise ValueError("รอแป๊บ กำลังลงโทษคนลืม UNO")
         before = g.current
         if a == "play":
             g.play(p, tuple(m["card"]), m.get("color"))
@@ -83,7 +89,10 @@ class Room:
             g.say_uno(p)
             self.log = f"{who} ตะโกน UNO!"
         elif a == "catch":
-            self.log = f"{who} จับได้! {self.names[g.catch(p)]} จั่ว 2"
+            loser = g.catch(p)
+            self.lock = time.time() + CATCH_DELAY
+            self.caught = {"p": loser, "id": self.lock}
+            self.log = f"{who} จับได้! {self.names[loser]} จั่ว 2"
         if g.winner:
             self.timer.cancel()
             self.log = f"🏆 {self.names[g.winner]} " + ("ชนะทั้งเกม!" if g.scores[g.winner] >= 500 else "ชนะรอบนี้!")
@@ -103,6 +112,10 @@ async def socket(request):
         await ws.close()
         return ws
     room = rooms.setdefault(key, Room())
+    if not room.socks and room.empty_since and time.time() - room.empty_since > IDLE_RESET:
+        if room.timer:
+            room.timer.cancel()
+        room.game, room.caught, room.log = None, None, "รอเพื่อนเข้าห้อง"
     room.names[p], room.socks[p] = name, ws
     av = hello.get("avatar")
     room.avatars[p] = [v if isinstance(v, int) and 0 <= v < 10 else 0 for v in av[:4]] if isinstance(av, list) else [0, 0, 0, 0]
@@ -117,6 +130,8 @@ async def socket(request):
             await ws.send_json({"error": str(e)})
     if room.socks.get(p) is ws:
         del room.socks[p]
+        if not room.socks:
+            room.empty_since = time.time()
         await room.broadcast()
     return ws
 

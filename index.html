@@ -49,6 +49,29 @@ button:active{transform:scale(.93)}
 #penalty[hidden]{display:none}
 #penalty .num{font-size:64px;font-weight:900;color:var(--hot);text-shadow:0 0 24px var(--hot)}
 @keyframes shake{20%,60%{transform:translateX(-12px)}40%,80%{transform:translateX(12px)}}
+/* โต๊ะไพ่ */
+.room{position:relative;width:100%;max-width:760px;height:500px;flex:none}
+.felt{position:absolute;inset:17% 15%;border-radius:50%;border:14px solid #4a2410;background:radial-gradient(ellipse,#8c1212,#3d0303 75%);box-shadow:0 0 0 3px #b8743a,0 18px 30px #000c,inset 0 0 36px #000c}
+.center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;gap:10px;align-items:center}
+.center .card{width:64px;height:96px;font-size:28px;flex:none}
+.center .top{animation:drop .35s ease-out;box-shadow:0 0 22px var(--c),0 0 0 3px var(--c)}
+.seat{position:absolute;transform:translate(-50%,-50%) scale(var(--s,1));width:104px;display:flex;flex-direction:column;align-items:center;font-size:12px;line-height:1.3}
+.body{position:relative;width:104px;height:106px}
+.body::before{content:"";position:absolute;left:18px;top:14px;width:68px;height:86px;border-radius:30px 30px 8px 8px;background:#3a1a0a;border:3px solid #6b3a1a}
+.torso{position:absolute;left:24px;top:52px;width:56px;height:42px;border-radius:26px 26px 8px 8px;background:var(--skin);filter:brightness(.6);border:2px solid #111}
+.body .av{position:absolute;left:19px;top:0;width:66px;height:66px}
+.fan{position:absolute;left:50%;bottom:8px;width:0;height:40px}
+.back{position:absolute;left:-13px;bottom:0;width:26px;height:40px;border-radius:4px;border:2px solid #fff;background:radial-gradient(ellipse 42% 30%,#ffc21a 96%,#0000),#160000;transform-origin:50% 150%;box-shadow:0 1px 4px #000c}
+.hands i{position:absolute;bottom:4px;width:13px;height:13px;border-radius:50%;background:var(--skin);border:2px solid #111}
+.hands i:first-child{left:34px}.hands i:last-child{right:34px}
+.seat b{background:#000c;border:1px solid #ff2a1f55;border-radius:9px;padding:1px 8px;max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seat small{text-shadow:0 1px 3px #000}
+.seat.live b{background:var(--amber);color:#000}
+.seat.live .av{filter:drop-shadow(0 0 6px #fff) drop-shadow(0 0 12px var(--amber))}
+.gain{position:absolute;top:0;right:0;font-style:normal;font-size:24px;font-weight:900;color:#ffc21a;text-shadow:0 2px 4px #000;animation:pop 1.6s ease-out forwards}
+@keyframes pop{from{transform:scale(2)}30%{transform:scale(1)}80%{opacity:1}to{opacity:0;transform:translateY(-14px)}}
+button:disabled.no{opacity:.4;cursor:not-allowed}
+@media (max-width:560px){.room{height:470px}.felt{inset:17% 14%}.center{gap:6px}.center .card{width:50px;height:76px;font-size:21px}}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important}.bar i{animation:fill 2.6s forwards!important}}
 </style></head><body><canvas id="bg"></canvas><button id="mute" aria-label="เปิดปิดเสียง">🔊</button><div id="app"></div><div id="msg" role="status"></div><div id="penalty" hidden></div>
 <script type="module">
@@ -163,19 +186,40 @@ function card(c, parent, cls = "", click) {
   b.setAttribute("aria-label", (C[c[0]] || "พิเศษ") + " " + c[1]);
   return b;
 }
-let lastTop = "";
+let lastTop = "", gains = {};
+
+/* ตัวละครนั่งรอบโต๊ะ: ตัวเราอยู่ล่างสุด คนถัดไปเรียงตามเข็ม */
+function seats(room, list) {
+  const base = Math.max(0, list.findIndex(x => x.p === s.me));
+  list.forEach((x, i) => {
+    const k = (i - base + list.length) % list.length, a = Math.PI / 2 + k * 2 * Math.PI / list.length;
+    const d = el("div", "", "seat" + (x.live ? " live" : ""), room);
+    d.style.left = 50 + 37 * Math.cos(a) + "%"; d.style.top = 50 + 36 * Math.sin(a) + "%";
+    d.style.setProperty("--s", list.length > 7 ? .78 : list.length > 5 ? .88 : 1);
+    const look = s.avatars?.[x.p];
+    d.style.setProperty("--skin", PARTS[0][1][look?.[0] | 0] || PARTS[0][1][0]);
+    const body = el("div", "", "body", d);
+    el("div", "", "torso", body); body.append(avatar(look));
+    if (x.n && x.p !== s.me) {          // ไพ่ในมือคนอื่น (คว่ำหน้า)
+      const fan = el("div", "", "fan", body), m = Math.min(x.n, 12);
+      const step = m > 1 ? Math.min(13, 80 / (m - 1)) : 0;
+      for (let j = 0; j < m; j++) el("i", "", "back", fan).style.transform = `rotate(${(j - (m - 1) / 2) * step}deg)`;
+      const hands = el("div", "", "hands", body); el("i", "", "", hands); el("i", "", "", hands);
+    }
+    if (gains[x.p]) el("em", "+" + gains[x.p], "gain", body);
+    el("b", x.name, "", d); if (x.sub) el("small", x.sub, "", d);
+  });
+}
 function draw() {
   app.textContent = ""; timerEl = null;
-  const g = s.game, host = s.me === s.host, av = p => s.avatars?.[p];
+  const g = s.game, host = s.me === s.host;
   logo(app, "sm"); el("div", "ZEP UNO", "title");
   el("h3", s.log);
   if (!g) {
     lastTop = "";
-    const box = el("div", "", "panel"), r = row(box);
-    s.lobby.forEach(p => {
-      const d = el("div", "", "player", r), ring = el("div", "", "ring live", d);
-      ring.append(avatar(av(p))); el("span", s.names[p] + (p === s.host ? " 👑" : ""), "", d);
-    });
+    const room = el("div", "", "room"); el("div", "", "felt", room);
+    seats(room, s.lobby.map(p => ({p, name: s.names[p] + (p === s.host ? " 👑" : "")})));
+    const box = el("div", "", "panel");
     if (invite) {
       const b = el("button", "คัดลอกลิงก์ชวนเพื่อน", "", box, () =>
         navigator.clipboard.writeText(invite).then(() => b.textContent = "คัดลอกแล้ว", () => prompt("คัดลอกลิงก์นี้", invite)));
@@ -184,23 +228,27 @@ function draw() {
     else el("p", "รอเจ้าของห้องกดเริ่ม", "", box);
     return;
   }
-  const r = row();
-  g.players.forEach(([p, n, score]) => {
-    const d = el("div", "", "player", r), ring = el("div", "", "ring" + (p === g.turn && !g.winner ? " live" : ""), d);
-    ring.append(avatar(av(p)));
-    el("span", s.names[p] + (p === s.me ? " (คุณ)" : ""), "", d); el("small", `🂠 ${n} · ${score} แต้ม`, "", d);
-  });
-  const table = el("div", "", "ring table");
-  table.style.setProperty("--c", HEX[g.color] || "#b44bff");
-  const top = card(g.top, table); top.disabled = true;
+  const room = el("div", "", "room"); el("div", "", "felt", room);
+  seats(room, g.players.map(([p, n, score]) => ({p, n, name: s.names[p] + (p === s.me ? " (คุณ)" : ""),
+    sub: `${n} ใบ · ${score} แต้ม`, live: p === g.turn && !g.winner})));
+  const mid = el("div", "", "center", room);
+  const canDraw = g.turn === s.me && !g.four && !g.drawn && !g.winner;
+  const deck = el("button", "ZEP", "card W", mid, () => send({a:"draw"}));
+  deck.setAttribute("aria-label", "กองจั่ว"); deck.disabled = !canDraw;
+  const top = card(g.top, mid, "top"); top.disabled = true;
+  mid.style.setProperty("--c", HEX[g.color] || "#b44bff");
   if (lastTop === g.top.join()) top.style.animation = "none"; else sfx.card();
   lastTop = g.top.join();
-  const info = el("p", `สี: ${C[g.color] || "อะไรก็ได้"} ${g.dir > 0 ? "→" : "←"} ⏱ `);
+  const info = el("p", `สี: ${C[g.color] || "อะไรก็ได้"} ${g.dir > 0 ? "↻" : "↺"} ⏱ `);
   timerEl = el("b", g.left, "", info); el("span", " วิ", "", info);
   const a = row();
   if (g.winner) { if (host) { btn(a, "เล่นต่อ", {a:"start"}); btn(a, "กลับห้องรอ", {a:"reset"}); } }
   else {
-    if (g.four) { btn(a, "รับ +4", {a:"accept"}); btn(a, "ท้า +4", {a:"challenge"}); }
+    if (g.four) {
+      btn(a, "รับ +4", {a:"accept"});
+      const has = g.hand.some(c => c[1] === "+4"), c = btn(a, "ท้า +4", {a:"challenge"});
+      if (!has) { c.disabled = true; c.className = "no"; el("small", "ต้องมีไพ่ +4 ในมือถึงจะท้าได้", "row", a); }
+    }
     else if (g.drawn) btn(a, "ผ่าน", {a:"pass"});
     else if (g.turn === s.me) btn(a, "จั่วไพ่", {a:"draw"});
     btn(a, "UNO!", {a:"uno"});
@@ -220,13 +268,13 @@ function draw() {
     });
   });
 }
-/* โดนจั่วโทษ: หยุดเกมให้ดู 3 วินาที */
+/* จับคนลืม UNO: หยุดเกมให้ดู 3 วินาที (ไพ่ +2 / +4 ไม่หยุด) */
 let penaltyTimer;
-function penalty(p, n) {
+function penalty(p) {
   const box = $("penalty"); box.textContent = ""; box.hidden = false;
   lockUntil = Date.now() + 3000; sfx.bad();
   const ring = el("div", "", "ring big", box); ring.append(avatar(s.avatars?.[p], "lg"));
-  el("h2", s.names[p] + " โดนจั่วโทษ", "", box); el("div", "+" + n, "num", box);
+  el("h2", s.names[p] + " ลืมกด UNO", "", box); el("div", "+2", "num", box);
   const left = el("p", "3", "", box);
   clearInterval(penaltyTimer);
   penaltyTimer = setInterval(() => {
@@ -236,12 +284,17 @@ function penalty(p, n) {
 }
 function receive(d) {
   if (d.error) return msg.textContent = d.error;
-  const old = s?.game, g = d.game;
-  msg.textContent = ""; s = d; wild = null; draw();
+  const prev = s, old = s?.game, g = d.game;
+  const caught = prev && d.caught && d.caught.id !== prev.caught?.id ? d.caught.p : null;
+  gains = {};
+  if (old && g && !old.winner) g.players.forEach(([p, n]) => {
+    const more = n - (old.players.find(x => x[0] === p)?.[1] ?? n);
+    if (more >= 2) gains[p] = more;
+  });
+  msg.textContent = ""; s = d; wild = null; draw(); gains = {};
+  if (caught) penalty(caught);
   if (!old || !g || old.winner) return;
-  const hit = g.players.map(([p, n]) => [p, n - (old.players.find(x => x[0] === p)?.[1] ?? n)]).find(x => x[1] >= 2);
-  if (hit) penalty(...hit);
-  if (g.winner) sfx.win(); else if (g.turn === s.me && old.turn !== s.me && !hit) sfx.turn();
+  if (g.winner) sfx.win(); else if (g.turn === s.me && old.turn !== s.me && !caught) sfx.turn();
 }
 setInterval(() => { if (s?.game && !s.game.winner && s.game.left > 0) { s.game.left--; if (timerEl) timerEl.textContent = s.game.left; } }, 1000);
 
@@ -272,8 +325,7 @@ try {
 
   const setup = (async () => {
     if (!inDiscord) {
-      let code = query.get("room");
-      if (!code) { code = Math.random().toString(36).slice(2, 8); history.replaceState(null, "", "?room=" + code); }
+      const code = query.get("room") || "main";   // ลิงก์เดิม = ห้องเดิมเสมอ
       invite = location.href;
       return {instance: "web:" + code, people: []};
     }
@@ -282,7 +334,7 @@ try {
     const sdk = new DiscordSDK(id);
     await sdk.ready();
     const r = await Promise.race([sdk.commands.getInstanceConnectedParticipants().catch(() => null), sleep(3000)]);
-    return {instance: sdk.instanceId, people: r?.participants || []};
+    return {instance: "discord:" + (sdk.channelId || sdk.instanceId), people: r?.participants || []};
   })();
   const [{instance, people}] = await Promise.all([setup, sleep(2700)]);
   sfx.ready();

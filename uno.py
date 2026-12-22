@@ -113,6 +113,8 @@ class Game:
     def resolve_four(self, p, challenge):
         if not self.pending or p != self.current:
             raise ValueError("ไม่ใช่สิทธิ์ของคุณ")
+        if challenge and not any(c[1] == "+4" for c in self.hands[p]):
+            raise ValueError("ต้องมีไพ่ +4 ในมือถึงจะท้าได้")
         by, guilty = self.pending
         self.pending = self.exposed = None
         if challenge and guilty:
