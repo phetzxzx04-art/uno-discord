@@ -1,0 +1,142 @@
+import asyncio, os, time
+from aiohttp import WSMsgType, web
+from uno import Game
+
+CID = os.environ.get("CLIENT_ID", "1576784034892087337").strip()
+TURN = 90
+rooms = {}
+
+
+class Room:
+    def __init__(self):
+        self.socks, self.names, self.game = {}, {}, None
+        self.log, self.deadline, self.timer = "รอเพื่อนเข้าห้อง", 0, None
+
+    def state(self, p):
+        g = self.game
+        s = {"me": p, "names": self.names, "log": self.log, "host": next(iter(self.socks), None),
+             "lobby": list(self.socks)}
+        if g:
+            mine = p in g.hands
+            s["game"] = {
+                "players": [[q, len(g.hands[q]), g.scores[q]] for q in g.players],
+                "turn": g.current, "dir": g.dir, "color": g.color, "top": g.top,
+                "hand": sorted(g.hands[p]) if mine else [], "playable": g.playable(p),
+                "drawn": bool(g.drawn) and g.current == p, "four": bool(g.pending) and g.current == p,
+                "exposed": g.exposed, "winner": g.winner,
+                "left": max(0, int(self.deadline - time.time()))}
+        return s
+
+    async def broadcast(self):
+        for p, ws in list(self.socks.items()):
+            try:
+                await ws.send_json(self.state(p))
+            except ConnectionError:
+                pass
+
+    def restart_timer(self):
+        if self.timer and self.timer is not asyncio.current_task():
+            self.timer.cancel()
+        self.deadline = time.time() + TURN
+        self.timer = asyncio.create_task(self.countdown())
+
+    async def countdown(self):
+        await asyncio.sleep(TURN)
+        if self.game and not self.game.winner:
+            self.log = f"{self.names[self.game.current]} หมดเวลา"
+            self.game.timeout()
+            self.restart_timer()
+            await self.broadcast()
+
+    def act(self, p, m):
+        g, a, who = self.game, m.get("a"), self.names[p]
+        if a in ("start", "reset"):
+            if p != next(iter(self.socks)) or (a == "start" and g and not g.winner):
+                raise ValueError("เฉพาะเจ้าของห้อง")
+            if a == "reset":
+                self.game, self.log = None, "กลับห้องรอ"
+                return
+            if not 2 <= len(self.socks) <= 10:
+                raise ValueError("ต้องมี 2-10 คน")
+            if g and max(g.scores.values()) < 500 and set(g.players) == set(self.socks):
+                g.new_round()
+            else:
+                self.game = Game(list(self.socks))
+            self.log = "แจกไพ่แล้ว"
+            return self.restart_timer()
+        if not g or g.winner or p not in g.hands:
+            raise ValueError("ตอนนี้ทำไม่ได้")
+        before = g.current
+        if a == "play":
+            g.play(p, tuple(m["card"]), m.get("color"))
+            self.log = f"{who} ลงไพ่"
+        elif a == "draw":
+            g.draw(p)
+            self.log = f"{who} จั่วไพ่"
+        elif a == "pass":
+            g.pass_turn(p)
+            self.log = f"{who} ผ่าน"
+        elif a in ("accept", "challenge"):
+            self.log = f"{who}: {g.resolve_four(p, a == 'challenge')}"
+        elif a == "uno":
+            g.say_uno(p)
+            self.log = f"{who} ตะโกน UNO!"
+        elif a == "catch":
+            self.log = f"{who} จับได้! {self.names[g.catch(p)]} จั่ว 2"
+        if g.winner:
+            self.timer.cancel()
+            self.log = f"🏆 {self.names[g.winner]} " + ("ชนะทั้งเกม!" if g.scores[g.winner] >= 500 else "ชนะรอบนี้!")
+        elif g.current != before:
+            self.restart_timer()
+
+
+async def socket(request):
+    ws = web.WebSocketResponse(heartbeat=30)
+    await ws.prepare(request)
+    try:
+        hello = await ws.receive_json()
+        p, name = str(hello["id"])[:40], str(hello["name"]).strip()[:20] or "ผู้เล่น"
+        key = str(hello["instance"])
+    except (KeyError, TypeError, ValueError) as e:
+        print("CONNECT ERROR:", repr(e), flush=True)
+        await ws.close()
+        return ws
+    room = rooms.setdefault(key, Room())
+    room.names[p], room.socks[p] = name, ws
+    await room.broadcast()
+    async for msg in ws:
+        if msg.type != WSMsgType.TEXT:
+            continue
+        try:
+            room.act(p, msg.json())
+            await room.broadcast()
+        except (ValueError, KeyError, TypeError) as e:
+            await ws.send_json({"error": str(e)})
+    if room.socks.get(p) is ws:
+        del room.socks[p]
+        await room.broadcast()
+    return ws
+
+
+async def index(_):
+    return web.FileResponse("index.html")
+
+
+async def config(_):
+    return web.json_response({"id": CID})
+
+
+async def sdk(_):
+    return web.FileResponse("sdk.js", headers={"Content-Type": "text/javascript"})
+
+
+@web.middleware
+async def show_request(request, handler):
+    print("REQUEST:", request.path, flush=True)
+    return await handler(request)
+
+
+app = web.Application(middlewares=[show_request])
+app.add_routes([web.get("/", index), web.get("/sdk.js", sdk), web.get("/config", config), web.get("/ws", socket)])
+if __name__ == "__main__":
+    web.run_app(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
