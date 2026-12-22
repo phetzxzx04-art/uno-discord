@@ -261,8 +261,17 @@ function draw() {
   if (!g) {
     lastTop = "";
     const room = el("div", "", "room"); el("div", "", "felt", room);
-    seats(room, s.lobby.map(p => ({p, name: s.names[p] + (p === s.host ? " 👑" : "")})));
+    seats(room, s.lobby.map((p, i) => ({p, name: `${i + 1}. ${s.names[p]}` + (p === s.host ? " 👑" : "")})));
     const box = el("div", "", "panel");
+    if (s.ask) {
+      el("h3", `⇄ ${s.names[s.ask]} ขอสลับที่กับคุณ`, "", box);
+      const r = row(box); btn(r, "✔ ยอมสลับ", {a:"swapans", ok:true}); btn(r, "✖ ไม่ยอม", {a:"swapans", ok:false});
+    }
+    const others = s.lobby.filter(p => p !== s.me);
+    if (others.length) {
+      el("small", "ขอสลับที่กับ (เลขหน้าชื่อคือลำดับการเล่น)", "", box);
+      const r = row(box); others.forEach(p => btn(r, "⇄ " + s.names[p], {a:"swapask", to:p}));
+    }
     if (invite) {
       const b = el("button", "คัดลอกลิงก์ชวนเพื่อน", "", box, () =>
         navigator.clipboard.writeText(invite).then(() => b.textContent = "คัดลอกแล้ว", () => prompt("คัดลอกลิงก์นี้", invite)));
@@ -289,12 +298,13 @@ function draw() {
   lastTop = g.top.join();
   el("div", `สีตอนนี้: ${C[g.color] || "อะไรก็ได้"} ${g.dir > 0 ? "↻" : "↺"}`, "chip").style.setProperty("--c", HEX[g.color] || "#b44bff");
   if (!g.winner) { const c = el("div", "", "clock"); c.id = "clock"; el("i", "", "", c); el("span", "", "", c); }
+  if (g.stack && !g.winner) el("div", `🔥 +${g.stack} กำลังรอ ${s.names[g.turn]}`, "chip").style.setProperty("--c", "#e01b12");
   const a = row();
   if (g.winner) { if (host) { btn(a, "เล่นต่อ", {a:"start"}); btn(a, "กลับห้องรอ", {a:"reset"}); } }
   else {
     if (g.four) {
-      btn(a, "รับ +4", {a:"accept"});
-      const has = g.hand.some(c => c[1] === "+4"), c = btn(a, "ท้า +4", {a:"challenge"});
+      btn(a, `รับ +${g.stack}`, {a:"accept"});
+      const has = g.hand.some(c => c[1] === "+4"), c = el("button", `ท้าด้วย +4 (ส่งต่อ +${g.stack + 4})`, "", a, () => { wild = "stack"; draw(); });
       if (!has) { c.disabled = true; c.className = "no"; el("small", "ต้องมีไพ่ +4 ในมือถึงจะท้าได้", "row", a); }
     }
     else if (g.drawn) btn(a, "ผ่าน", {a:"pass"});
@@ -304,7 +314,7 @@ function draw() {
   }
   if (wild) {
     const w = row();
-    for (const k in C) el("button", C[k], "", w, () => { send({a:"play", card:wild, color:k}); wild = null; draw(); }).style.background = HEX[k] + "aa";
+    for (const k in C) el("button", C[k], "", w, () => { send(wild === "stack" ? {a:"challenge", color:k} : {a:"play", card:wild, color:k}); wild = null; draw(); }).style.background = HEX[k] + "aa";
   }
   const h = row(); h.classList.add("hand");
   const n = g.hand.length, gap = n > 1 ? Math.min(8, (Math.min(innerWidth, 760) - 24 - n * 62) / (n - 1)) : 0;
@@ -368,11 +378,11 @@ function shout(text, bg) {
 function animate(prev, old, g) {
   const deck = document.querySelector('[aria-label="กองจั่ว"]');
   if (!old || old.winner) return g.players.forEach(([p], i) => { for (let j = 0; j < 4; j++) fly(deck, seat(p), j * 180 + i * 45); });
-  if (old.top.join() !== g.top.join()) {
+  if (old.top.join() !== g.top.join() || g.stack > old.stack) {
     const top = document.querySelector(".center .top"), copy = top.cloneNode(true);
     top.style.visibility = "hidden";
     fly(seat(old.turn), top, 0, copy, () => top.style.visibility = "");
-    if (g.top[0] === "W" && g.color && g.top[1] !== "swap") shout(`${s.names[old.turn]} เลือกสี${C[g.color]}`, HEX[g.color]);
+    if (g.top[0] === "W" && g.color && g.top[1] !== "swap") shout(`${s.names[old.turn]} เลือกสี${C[g.color]}` + (g.stack > 4 ? ` +${g.stack}!` : ""), HEX[g.color]);
   }
   if (s.swap && s.swap.id !== prev.swap?.id) {
     const [p, q] = s.swap.ids; shout(`⇆ สลับไพ่! เลือกสี${C[g.color]}`, HEX[g.color]);

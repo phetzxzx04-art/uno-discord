@@ -14,14 +14,18 @@ class Room:
     def __init__(self):
         self.socks, self.names, self.game = {}, {}, None
         self.avatars = {}
+        self.order, self.asks = [], {}  # ลำดับที่นั่ง / คำขอสลับ {คนถูกขอ: คนขอ}
         self.expo, self.expo_at, self.swap = None, 0, None
         self.caught, self.lock, self.empty_since = None, 0, 0
         self.log, self.deadline, self.timer = "รอเพื่อนเข้าห้อง", 0, None
 
+    def lobby(self):
+        return [q for q in self.order if q in self.socks]
+
     def state(self, p):
         g = self.game
         s = {"me": p, "names": self.names, "log": self.log, "host": next(iter(self.socks), None),
-             "lobby": list(self.socks), "avatars": self.avatars,
+             "lobby": self.lobby(), "ask": self.asks.get(p) if self.asks.get(p) in self.socks else None, "avatars": self.avatars,
              "caught": self.caught, "swap": self.swap}
         if g:
             mine = p in g.hands
@@ -30,7 +34,7 @@ class Room:
                 "turn": g.current, "dir": g.dir, "color": g.color, "top": g.top,
                 "hand": sorted(g.hands[p]) if mine else [], "playable": g.playable(p),
                 "drawn": bool(g.drawn) and g.current == p, "four": bool(g.pending) and g.current == p,
-                "exposed": g.exposed, "winner": g.winner,
+                "exposed": g.exposed, "stack": g.pending or 0, "winner": g.winner,
                 "catchIn": max(0, int((self.expo_at + CATCH_DELAY - time.time()) * 1000)),
                 "left": max(0, int(self.deadline - time.time()))}
         return s
@@ -61,6 +65,27 @@ class Room:
 
     def act(self, p, m):
         g, a, who = self.game, m.get("a"), self.names[p]
+        if a in ("swapask", "swapans"):
+            if g:
+                raise ValueError("สลับที่ได้เฉพาะในห้องรอ")
+            if a == "swapask":
+                to = m.get("to")
+                if to not in self.socks or to == p:
+                    raise ValueError("ไม่มีผู้เล่นคนนี้")
+                self.asks = {k: q for k, q in self.asks.items() if q != p}
+                self.asks[to] = p
+                self.log = f"{who} ขอสลับที่กับ {self.names[to]}"
+                return
+            q = self.asks.pop(p, None)
+            if q not in self.socks:
+                raise ValueError("คำขอหมดอายุแล้ว")
+            if m.get("ok"):
+                i, j = self.order.index(p), self.order.index(q)
+                self.order[i], self.order[j] = q, p
+                self.log = f"{who} สลับที่กับ {self.names[q]} แล้ว"
+            else:
+                self.log = f"{who} ไม่ยอมสลับที่"
+            return
         if a in ("start", "reset"):
             if p != next(iter(self.socks)) or (a == "start" and g and not g.winner):
                 raise ValueError("เฉพาะเจ้าของห้อง")
@@ -70,10 +95,11 @@ class Room:
             if not 2 <= len(self.socks) <= 10:
                 raise ValueError("ต้องมี 2-10 คน")
             self.expo = self.swap = None
+            self.asks = {}
             if g and max(g.scores.values()) < 500 and set(g.players) == set(self.socks):
                 g.new_round()
             else:
-                self.game = Game(list(self.socks))
+                self.game = Game(self.lobby())
             self.log = "แจกไพ่แล้ว"
             return self.restart_timer()
         if not g or g.winner or p not in g.hands:
@@ -81,7 +107,7 @@ class Room:
         if time.time() < self.lock:
             raise ValueError("รอแป๊บ กำลังลงโทษคนลืม UNO")
         before = g.current
-        if a in ("play", "draw") and time.time() > self.expo_at + CATCH_OPEN:
+        if a in ("play", "draw", "accept", "challenge") and time.time() > self.expo_at + CATCH_OPEN:
             g.exposed = None
         if a == "play":
             g.play(p, tuple(m["card"]), m.get("color"))
@@ -96,7 +122,7 @@ class Room:
             g.pass_turn(p)
             self.log = f"{who} ผ่าน"
         elif a in ("accept", "challenge"):
-            self.log = f"{who}: {g.resolve_four(p, a == 'challenge')}"
+            self.log = f"{who}: {g.resolve_four(p, a == 'challenge', m.get('color'))}"
         elif a == "uno":
             g.say_uno(p)
             self.log = f"{who} ตะโกน UNO!"
@@ -131,6 +157,8 @@ async def socket(request):
             room.timer.cancel()
         room.game, room.caught, room.log = None, None, "รอเพื่อนเข้าห้อง"
     room.names[p], room.socks[p] = name, ws
+    if p not in room.order:
+        room.order.append(p)
     av = hello.get("avatar")
     room.avatars[p] = [v if isinstance(v, int) and 0 <= v < 10 else 0 for v in av[:4]] if isinstance(av, list) else [0, 0, 0, 0]
     await room.broadcast()

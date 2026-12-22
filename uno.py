@@ -31,7 +31,7 @@ class Game:
         self.color = None if first[0] == "W" else first[0]
         self.turn, self.dir = 0, 1
         self.drawn = None      # ไพ่ที่เพิ่งจั่ว ลงได้เฉพาะใบนี้
-        self.pending = None    # (คนลง +4, โกงหรือไม่)
+        self.pending = None    # จำนวนไพ่ +4 ที่ซ้อนอยู่
         self.safe = set()      # คนที่พูด UNO แล้ว
         self.exposed = None    # คนที่ลืมพูด UNO
         self.winner = None
@@ -84,7 +84,6 @@ class Game:
             raise ValueError("ตอนนี้ลงไพ่ใบนี้ไม่ได้")
         if card[0] == "W" and color not in tuple(COLORS):
             raise ValueError("ต้องเลือกสี")
-        guilty = any(c[0] == self.color for c in self.hands[p])
         self.hands[p].remove(card)
         self.pile.append(card)
         self.color = color if card[0] == "W" else card[0]
@@ -111,29 +110,45 @@ class Game:
                 self.exposed = None
         elif v == "+4":
             if left:
-                self.pending = (p, guilty)
+                self.pending = 4
             else:
                 self.give(self.current, 4)
         if not left:
-            self.winner = p
-            self.scores[p] += sum(
-                POINTS[c[1]] if c[1] in POINTS else int(c[1])
-                for h in self.hands.values() for c in h)
+            self._win(p)
 
-    def resolve_four(self, p, challenge):
+    def _win(self, p):
+        self.winner = p
+        self.scores[p] += sum(
+            POINTS[c[1]] if c[1] in POINTS else int(c[1])
+            for h in self.hands.values() for c in h)
+
+    def resolve_four(self, p, challenge, color=None):
         if not self.pending or p != self.current:
             raise ValueError("ไม่ใช่สิทธิ์ของคุณ")
-        if challenge and not any(c[1] == "+4" for c in self.hands[p]):
+        total = self.pending
+        if not challenge:
+            self.pending = None
+            self.give(p, total)
+            self._next()
+            return f"จั่ว {total} ใบ และข้ามตา"
+        card = ("W", "+4")
+        if card not in self.hands[p]:
             raise ValueError("ต้องมีไพ่ +4 ในมือถึงจะท้าได้")
-        by, guilty = self.pending
-        self.pending = None
-        if challenge and guilty:
-            self.give(by, 4)
-            return "ท้าสำเร็จ! คนลง +4 จั่ว 4 ใบ"
-        n = 6 if challenge else 4
-        self.give(p, n)
+        if color not in tuple(COLORS):
+            raise ValueError("ต้องเลือกสี")
+        self.hands[p].remove(card)
+        self.pile.append(card)
+        self.color, total, left = color, total + 4, len(self.hands[p])
+        if left == 1 and p not in self.safe:
+            self.exposed = p
         self._next()
-        return f"จั่ว {n} ใบ และข้ามตา"
+        if left:
+            self.pending = total
+        else:
+            self.pending = None
+            self.give(self.current, total)
+            self._win(p)
+        return f"ท้า! ส่ง +{total} ต่อ"
 
     def draw(self, p):
         if p != self.current or self.pending or self.drawn:
@@ -152,7 +167,8 @@ class Game:
     def say_uno(self, p):
         if self.exposed == p:
             self.exposed = None
-        elif not (p == self.current and len(self.hands[p]) == 2 and self.playable(p)):
+        elif not (p == self.current and len(self.hands[p]) == 2 and (
+                self.playable(p) or (self.pending and ("W", "+4") in self.hands[p]))):
             raise ValueError("ยังพูด UNO ไม่ได้")
         self.safe.add(p)
 
@@ -183,7 +199,5 @@ class Game:
             cur = self.current
         self.players.pop(i)
         self.turn = self.players.index(cur) if cur in self.players else 0
-        if self.pending and self.pending[0] == p:
-            self.pending = None
         if self.exposed == p:
             self.exposed = None
