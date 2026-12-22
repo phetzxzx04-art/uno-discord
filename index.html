@@ -65,14 +65,19 @@ try {
   let me, saved = "";
   try { me = localStorage.uid; saved = localStorage.uname || ""; } catch {}
   me ||= Math.random().toString(36).slice(2) + Date.now().toString(36);
+  let people = [];
+  try {
+    const r = await Promise.race([sdk.commands.getInstanceConnectedParticipants(), new Promise(done => setTimeout(done, 3000))]);
+    people = r?.participants || [];
+  } catch {}
   app.textContent = "";
-  el("h3", "ใส่ชื่อของคุณ");
-  const input = el("input", "");
-  input.value = saved; input.maxLength = 20; input.style.cssText = "font:inherit;padding:8px;margin-right:6px";
+  el("h3", "กดชื่อของคุณ");
   const name = await new Promise(done => {
-    const go = () => input.value.trim() && done(input.value.trim());
-    el("button", "เข้าเล่น", "", app, go);
-    input.onkeydown = e => e.key === "Enter" && go();
+    const list = row();
+    people.forEach(p => { const n = p.nickname || p.global_name || p.username; el("button", n, "", list, () => done(n)); });
+    const other = row();
+    const fallback = saved || "ผู้เล่น " + me.slice(0, 3);
+    el("button", "เข้าเล่นในชื่อ " + fallback, "", other, () => done(fallback));
   });
   try { localStorage.uid = me; localStorage.uname = name; } catch {}
   app.textContent = "กำลังเข้าห้อง...";
