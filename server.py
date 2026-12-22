@@ -1,8 +1,8 @@
 import asyncio, os, time
 from aiohttp import WSMsgType, web
+import auth
 from uno import Game
 
-CID = os.environ.get("CLIENT_ID", "1576784034892087337").strip()
 TURN = 90
 CATCH_DELAY = 3
 CATCH_OPEN = 6  # หลังจากนี้ ถ้าคนอื่นเล่นต่อ จะจับไม่ได้แล้ว
@@ -147,6 +147,11 @@ async def socket(request):
         hello = await ws.receive_json()
         p, name = str(hello["id"])[:40], str(hello["name"]).strip()[:20] or "ผู้เล่น"
         key = str(hello["instance"])
+        user = auth.read(hello.get("session") or request.cookies.get("session"))
+        if user:
+            p = "d:" + user["id"]
+        elif p.startswith("d:"):  # กันคนปลอมเป็นบัญชี Discord คนอื่น
+            raise ValueError("bad id")
     except (KeyError, TypeError, ValueError) as e:
         print("CONNECT ERROR:", repr(e), flush=True)
         await ws.close()
@@ -161,6 +166,8 @@ async def socket(request):
         room.order.append(p)
     av = hello.get("avatar")
     room.avatars[p] = [v if isinstance(v, int) and 0 <= v < 10 else 0 for v in av[:4]] if isinstance(av, list) else [0, 0, 0, 0]
+    if user:
+        room.avatars[p] = user["avatar"]
     await room.broadcast()
     async for msg in ws:
         if msg.type != WSMsgType.TEXT:
@@ -183,7 +190,7 @@ async def index(_):
 
 
 async def config(_):
-    return web.json_response({"id": CID})
+    return web.json_response({"id": auth.CID, "login": bool(auth.SECRET)})
 
 
 async def sdk(_):
@@ -198,5 +205,6 @@ async def show_request(request, handler):
 
 app = web.Application(middlewares=[show_request])
 app.add_routes([web.get("/", index), web.get("/sdk.js", sdk), web.get("/config", config), web.get("/ws", socket)])
+app.add_routes(auth.routes)
 if __name__ == "__main__":
     web.run_app(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))

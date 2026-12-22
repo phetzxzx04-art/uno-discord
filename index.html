@@ -31,6 +31,8 @@ button:active{transform:scale(.93)}
 @keyframes fill{to{width:100%}}
 .av{width:58px;height:58px;display:block}
 .av.lg{width:110px;height:110px}
+img.av{border-radius:50%;object-fit:cover;border:3px solid #5865f2;background:#5865f2}
+.discord{background:linear-gradient(#6d79f6,#4752c4);border-color:#aab1ff}
 .player{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:13px;min-width:82px}
 .player .ring{width:76px;height:76px}
 .player .ring:not(.live)::before,.player .ring:not(.live)::after{display:none}
@@ -174,6 +176,9 @@ const PARTS = [
   ["ของแต่ง", ["ไม่มี","มงกุฎ","เขา","หมวก","วงแหวน","หูแมว"]]
 ];
 function avatar(a, cls = "") {
+  if (typeof a === "string") {          // ล็อกอินแล้ว = รูปโปรไฟล์ Discord
+    const i = document.createElement("img"); i.className = "av " + cls; i.src = a; i.alt = ""; return i;
+  }
   const [c, e, m, h] = PARTS.map((p, i) => { const n = a?.[i] | 0; return n >= 0 && n < p[1].length ? n : 0; });
   const k = 'stroke="#111" stroke-width="5" stroke-linecap="round" fill="none"';
   const eyes = [
@@ -234,7 +239,7 @@ function seats(room, list) {
     d.style.left = 50 + 37 * Math.cos(a) + "%"; d.style.top = 50 + 36 * Math.sin(a) + "%";
     d.style.setProperty("--s", list.length > 7 ? .78 : list.length > 5 ? .88 : 1);
     const look = s.avatars?.[x.p];
-    d.style.setProperty("--skin", PARTS[0][1][look?.[0] | 0] || PARTS[0][1][0]);
+    d.style.setProperty("--skin", typeof look === "string" ? "#5865f2" : PARTS[0][1][look?.[0] | 0] || PARTS[0][1][0]);
     const body = el("div", "", "body", d);
     el("div", "", "torso", body); body.append(avatar(look));
     if (x.n && x.p !== s.me) {          // ไพ่ในมือคนอื่น (คว่ำหน้า)
@@ -458,16 +463,29 @@ try {
   // 2) หน้าโหลด
   app.lastChild.remove(); el("i", "", "", el("div", "", "bar")); sfx.load();
 
+  let user = null, session = "", canLogin = false, discordLogin = null;
   const setup = (async () => {
+    const config = await (await fetch("/config")).json();
+    canLogin = config.login;
     if (!inDiscord) {
       const code = query.get("room") || "main";   // ลิงก์เดิม = ห้องเดิมเสมอ
       invite = location.href;
+      if (canLogin) user = (await (await fetch("/me")).json()).user;
       return {instance: "web:" + code, people: []};
     }
     const { DiscordSDK } = await import("./sdk.js");
-    const { id } = await (await fetch("/config")).json();
-    const sdk = new DiscordSDK(id);
+    const sdk = new DiscordSDK(config.id);
     await sdk.ready();
+    discordLogin = async () => {
+      try {
+        const { code } = await sdk.commands.authorize({client_id: config.id, response_type: "code", state: "", prompt: "none", scope: ["identify"]});
+        const res = await fetch("/token", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({code})});
+        if (!res.ok) throw new Error("token " + res.status);
+        ({user, session} = await res.json());
+        return true;
+      } catch (e) { console.warn("Discord login", e); return false; }
+    };
+    if (canLogin) await discordLogin();
     const r = await Promise.race([sdk.commands.getInstanceConnectedParticipants().catch(() => null), sleep(3000)]);
     return {instance: "discord:" + (sdk.channelId || sdk.instanceId), people: r?.participants || []};
   })();
@@ -475,31 +493,42 @@ try {
   sfx.ready();
 
   // 3) แต่งตัวละคร + ตั้งชื่อ
+  const lobbyForm = () => {
   app.textContent = "";
   logo(app, "sm"); el("div", "ZEP UNO", "title");
   const box = el("div", "", "panel"), ring = el("div", "", "ring", box);
   ring.style.width = ring.style.height = "150px";
-  const show = () => { ring.textContent = ""; ring.append(avatar(look, "lg")); };
+  const show = () => { ring.textContent = ""; ring.append(avatar(user ? user.avatar : look, "lg")); };
   show();
   const parts = row(box);
-  PARTS.forEach(([label, list], i) => {
+  if (!user) PARTS.forEach(([label, list], i) => {
     const b = el("button", "", "", parts, () => { look[i] = ((look[i] | 0) + 1) % list.length; set(); show(); });
     const set = () => b.textContent = i ? `${label}: ${list[look[i] | 0] ?? list[0]}` : "🎨 เปลี่ยนสี";
     set();
   });
   const input = el("input", "", "", box);
-  input.value = saved; input.placeholder = "ชื่อของคุณ"; input.maxLength = 20;
-  if (people.length) {
+  input.value = user ? user.name : saved; input.placeholder = "ชื่อของคุณ"; input.maxLength = 20;
+  if (!user && people.length) {
     const list = row(box);
     people.forEach(p => { const n = p.nickname || p.global_name || p.username; el("button", n, "", list, () => input.value = n); });
   }
-  const name = await new Promise(done => {
-    const go = () => done(input.value.trim() || "ผู้เล่น " + me.slice(0, 3));
+  if (canLogin && !user) {
+    el("button", "เข้าสู่ระบบด้วย Discord", "discord", box, async () => {
+      if (!inDiscord) return location.assign("/login?room=" + encodeURIComponent(query.get("room") || "main"));
+      if (await discordLogin()) { msg.textContent = ""; lobbyForm(); }
+      else msg.textContent = "ล็อกอินไม่สำเร็จ ลองใหม่อีกครั้ง";
+    });
+  }
+  if (user && !inDiscord) el("button", "ออกจากระบบ", "", box, () => location.assign("/logout?room=" + encodeURIComponent(query.get("room") || "main")));
+    const go = () => {
+      const name = input.value.trim() || "ผู้เล่น " + me.slice(0, 3);
+      try { localStorage.uid = me; if (!user) localStorage.uname = name; localStorage.uav = JSON.stringify(look); } catch {}
+      app.textContent = ""; el("h3", "กำลังเข้าห้อง...");
+      connect({id: me, name, instance, avatar: look, session});
+    };
     input.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) go(); };
     el("button", "เข้าเล่น", "", box, go);
-  });
-  try { localStorage.uid = me; localStorage.uname = name; localStorage.uav = JSON.stringify(look); } catch {}
-  app.textContent = ""; el("h3", "กำลังเข้าห้อง...");
-  connect({id: me, name, instance, avatar: look});
+  };
+  lobbyForm();
 } catch (e) { app.textContent = "เปิดไม่สำเร็จ: " + e.message; }
 </script></body></html>
