@@ -105,7 +105,7 @@ class Room:
                 raise ValueError("รอ 3 วินาทีก่อนจับ")
             loser = g.catch(p)
             self.lock = time.time() + CATCH_DELAY
-            self.caught = {"p": loser, "id": self.lock}
+            self.caught = {"p": loser, "by": p, "id": self.lock}
             self.log = f"{who} จับได้! {self.names[loser]} จั่ว 2"
         if g.winner:
             self.timer.cancel()
