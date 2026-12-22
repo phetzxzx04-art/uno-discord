@@ -2,6 +2,7 @@
 <style>
 body{margin:0;padding:12px;background:#14532d;color:#fff;font-family:sans-serif;text-align:center}
 .row{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:10px 0}
+input{font:inherit;padding:8px;border:0;border-radius:8px}
 button{font:inherit;padding:8px 14px;border:0;border-radius:8px;cursor:pointer}
 .card{width:58px;height:88px;border:4px solid #fff;font-weight:bold;font-size:20px;color:#fff;padding:0}
 .R{background:#d63031}.Y{background:#d99a00}.G{background:#27a050}.B{background:#1e6ed2}.W{background:#232328}
@@ -10,7 +11,7 @@ button{font:inherit;padding:8px 14px;border:0;border-radius:8px;cursor:pointer}
 <script type="module">
 const app = document.getElementById("app"), msg = document.getElementById("msg");
 const C = {R:"แดง",Y:"เหลือง",G:"เขียว",B:"น้ำเงิน"}, L = {skip:"⊘",rev:"⇄",wild:"★"};
-let ws, s, wild = null;
+let ws, s, wild = null, invite = "";
 const send = o => ws.send(JSON.stringify(o));
 function el(tag, text, cls, parent = app, click) {
   const e = document.createElement(tag);
@@ -25,6 +26,10 @@ function draw() {
   const g = s.game, host = s.me === s.host;
   if (!g) {
     const r = row(); s.lobby.forEach(p => el("span", s.names[p], "p", r));
+    if (invite) {
+      const b = el("button", "คัดลอกลิงก์ชวนเพื่อน", "", row(), () =>
+        navigator.clipboard.writeText(invite).then(() => b.textContent = "คัดลอกแล้ว", () => prompt("คัดลอกลิงก์นี้", invite)));
+    }
     if (host) btn(row(), "เริ่มเกม (" + s.lobby.length + " คน)", {a:"start"});
     else el("p", "รอเจ้าของห้องกดเริ่ม");
     return;
@@ -58,32 +63,53 @@ function draw() {
   });
 }
 try {
-  const { DiscordSDK } = await import("./sdk.js");
-  const { id } = await (await fetch("/config")).json();
-  const sdk = new DiscordSDK(id);
-  await sdk.ready();
+  // เปิดใน Discord จะมี frame_id ใน URL ถ้าไม่มีคือเปิดผ่านลิงก์เว็บ
+  const query = new URLSearchParams(location.search);
+  const inDiscord = query.has("frame_id");
   let me, saved = "";
   try { me = localStorage.uid; saved = localStorage.uname || ""; } catch {}
   me ||= Math.random().toString(36).slice(2) + Date.now().toString(36);
-  let people = [];
-  try {
-    const r = await Promise.race([sdk.commands.getInstanceConnectedParticipants(), new Promise(done => setTimeout(done, 3000))]);
-    people = r?.participants || [];
-  } catch {}
+  let instance, people = [];
+  if (inDiscord) {
+    const { DiscordSDK } = await import("./sdk.js");
+    const { id } = await (await fetch("/config")).json();
+    const sdk = new DiscordSDK(id);
+    await sdk.ready();
+    instance = sdk.instanceId;
+    try {
+      const r = await Promise.race([sdk.commands.getInstanceConnectedParticipants(), new Promise(done => setTimeout(done, 3000))]);
+      people = r?.participants || [];
+    } catch {}
+  } else {
+    let code = query.get("room");
+    if (!code) {
+      code = Math.random().toString(36).slice(2, 8);
+      history.replaceState(null, "", "?room=" + code);
+    }
+    instance = "web:" + code;
+    invite = location.href;
+  }
   app.textContent = "";
-  el("h3", "กดชื่อของคุณ");
+  el("h3", inDiscord ? "กดชื่อของคุณ" : "ตั้งชื่อของคุณ");
   const name = await new Promise(done => {
     const list = row();
     people.forEach(p => { const n = p.nickname || p.global_name || p.username; el("button", n, "", list, () => done(n)); });
     const other = row();
     const fallback = saved || "ผู้เล่น " + me.slice(0, 3);
-    el("button", "เข้าเล่นในชื่อ " + fallback, "", other, () => done(fallback));
+    if (inDiscord) el("button", "เข้าเล่นในชื่อ " + fallback, "", other, () => done(fallback));
+    else {
+      const input = el("input", "", "", other);
+      input.value = saved; input.placeholder = "ชื่อ"; input.maxLength = 20;
+      const go = () => done(input.value.trim() || fallback);
+      input.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) go(); };
+      el("button", "เข้าเล่น", "", other, go);
+    }
   });
   try { localStorage.uid = me; localStorage.uname = name; } catch {}
   app.textContent = "กำลังเข้าห้อง...";
-  ws = new WebSocket(`wss://${location.host}/ws`);
-  ws.onopen = () => send({id: me, name, instance: sdk.instanceId});
-  ws.onclose = () => msg.textContent = "หลุดการเชื่อมต่อ ปิดแล้วเปิดกิจกรรมใหม่";
+  ws = new WebSocket(`${location.protocol === "http:" ? "ws" : "wss"}://${location.host}/ws`);
+  ws.onopen = () => send({id: me, name, instance});
+  ws.onclose = () => msg.textContent = "หลุดการเชื่อมต่อ " + (inDiscord ? "ปิดแล้วเปิดกิจกรรมใหม่" : "กดรีเฟรชหน้าเว็บ");
   ws.onmessage = e => {
     const d = JSON.parse(e.data);
     if (d.error) return msg.textContent = d.error;
