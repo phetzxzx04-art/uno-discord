@@ -5,6 +5,7 @@ from uno import Game
 CID = os.environ.get("CLIENT_ID", "1576784034892087337").strip()
 TURN = 90
 CATCH_DELAY = 3
+CATCH_OPEN = 6  # หลังจากนี้ ถ้าคนอื่นเล่นต่อ จะจับไม่ได้แล้ว
 IDLE_RESET = 600  # ห้องว่างเกิน 10 นาที เริ่มห้องรอใหม่
 rooms = {}
 
@@ -13,6 +14,7 @@ class Room:
     def __init__(self):
         self.socks, self.names, self.game = {}, {}, None
         self.avatars = {}
+        self.expo, self.expo_at, self.swap = None, 0, None
         self.caught, self.lock, self.empty_since = None, 0, 0
         self.log, self.deadline, self.timer = "รอเพื่อนเข้าห้อง", 0, None
 
@@ -20,7 +22,7 @@ class Room:
         g = self.game
         s = {"me": p, "names": self.names, "log": self.log, "host": next(iter(self.socks), None),
              "lobby": list(self.socks), "avatars": self.avatars,
-             "caught": self.caught}
+             "caught": self.caught, "swap": self.swap}
         if g:
             mine = p in g.hands
             s["game"] = {
@@ -29,10 +31,14 @@ class Room:
                 "hand": sorted(g.hands[p]) if mine else [], "playable": g.playable(p),
                 "drawn": bool(g.drawn) and g.current == p, "four": bool(g.pending) and g.current == p,
                 "exposed": g.exposed, "winner": g.winner,
+                "catchIn": max(0, int((self.expo_at + CATCH_DELAY - time.time()) * 1000)),
                 "left": max(0, int(self.deadline - time.time()))}
         return s
 
     async def broadcast(self):
+        now = self.game.exposed if self.game else None
+        if now != self.expo:
+            self.expo, self.expo_at = now, time.time()
         for p, ws in list(self.socks.items()):
             try:
                 await ws.send_json(self.state(p))
@@ -63,6 +69,7 @@ class Room:
                 return
             if not 2 <= len(self.socks) <= 10:
                 raise ValueError("ต้องมี 2-10 คน")
+            self.expo = self.swap = None
             if g and max(g.scores.values()) < 500 and set(g.players) == set(self.socks):
                 g.new_round()
             else:
@@ -74,9 +81,14 @@ class Room:
         if time.time() < self.lock:
             raise ValueError("รอแป๊บ กำลังลงโทษคนลืม UNO")
         before = g.current
+        if a in ("play", "draw") and time.time() > self.expo_at + CATCH_OPEN:
+            g.exposed = None
         if a == "play":
             g.play(p, tuple(m["card"]), m.get("color"))
             self.log = f"{who} ลงไพ่"
+            if m["card"][1] == "swap" and not g.winner:
+                self.swap = {"ids": [p, g.current], "id": time.time()}
+                self.log = f"{who} สลับไพ่กับ {self.names[g.current]}"
         elif a == "draw":
             g.draw(p)
             self.log = f"{who} จั่วไพ่"
@@ -89,6 +101,8 @@ class Room:
             g.say_uno(p)
             self.log = f"{who} ตะโกน UNO!"
         elif a == "catch":
+            if time.time() < self.expo_at + CATCH_DELAY:
+                raise ValueError("รอ 3 วินาทีก่อนจับ")
             loser = g.catch(p)
             self.lock = time.time() + CATCH_DELAY
             self.caught = {"p": loser, "id": self.lock}

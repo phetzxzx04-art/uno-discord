@@ -2,7 +2,7 @@
 import random
 
 COLORS = "RYGB"
-POINTS = {"skip": 20, "rev": 20, "+2": 20, "wild": 50, "+4": 50}
+POINTS = {"skip": 20, "rev": 20, "+2": 20, "wild": 50, "swap": 40, "+4": 50}
 
 
 def new_deck():
@@ -10,7 +10,7 @@ def new_deck():
     for c in COLORS:
         d.append((c, "0"))
         d += [(c, v) for v in [*"123456789", "skip", "rev", "+2"]] * 2
-    d += [("W", "wild"), ("W", "+4")] * 4
+    d += [("W", "wild"), ("W", "+4"), ("W", "swap")] * 4
     random.shuffle(d)
     return d
 
@@ -24,7 +24,7 @@ class Game:
     def new_round(self):
         self.deck = new_deck()
         self.hands = {p: [self.deck.pop() for _ in range(7)] for p in self.players}
-        while self.deck[-1][1] == "+4":
+        while self.deck[-1][1] in ("+4", "swap"):
             random.shuffle(self.deck)
         first = self.deck.pop()
         self.pile = [first]
@@ -65,6 +65,8 @@ class Game:
                 break
             got.append(self.deck.pop())
         self.hands[p] += got
+        if got and self.exposed == p:
+            self.exposed = None
         self.safe.discard(p)
         return got
 
@@ -83,7 +85,6 @@ class Game:
         if card[0] == "W" and color not in tuple(COLORS):
             raise ValueError("ต้องเลือกสี")
         guilty = any(c[0] == self.color for c in self.hands[p])
-        self.exposed = None
         self.hands[p].remove(card)
         self.pile.append(card)
         self.color = color if card[0] == "W" else card[0]
@@ -99,6 +100,15 @@ class Game:
         elif v == "+2":
             self.give(self.current, 2)
             self._next()
+        elif v == "swap" and left:  # สลับมือกับคนถัดไป
+            q = self.current
+            self.hands[p], self.hands[q] = self.hands[q], self.hands[p]
+            self.safe -= {p, q}
+            one = [x for x in (p, q) if len(self.hands[x]) == 1]
+            if one:
+                self.exposed = one[0]
+            elif self.exposed in (p, q):
+                self.exposed = None
         elif v == "+4":
             if left:
                 self.pending = (p, guilty)
@@ -116,7 +126,7 @@ class Game:
         if challenge and not any(c[1] == "+4" for c in self.hands[p]):
             raise ValueError("ต้องมีไพ่ +4 ในมือถึงจะท้าได้")
         by, guilty = self.pending
-        self.pending = self.exposed = None
+        self.pending = None
         if challenge and guilty:
             self.give(by, 4)
             return "ท้าสำเร็จ! คนลง +4 จั่ว 4 ใบ"
@@ -128,7 +138,6 @@ class Game:
     def draw(self, p):
         if p != self.current or self.pending or self.drawn:
             raise ValueError("ตอนนี้จั่วไม่ได้")
-        self.exposed = None
         got = self.give(p, 1)
         if got and self.can_play(got[0]):
             self.drawn = got[0]
