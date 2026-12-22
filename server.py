@@ -10,12 +10,13 @@ rooms = {}
 class Room:
     def __init__(self):
         self.socks, self.names, self.game = {}, {}, None
+        self.avatars = {}
         self.log, self.deadline, self.timer = "รอเพื่อนเข้าห้อง", 0, None
 
     def state(self, p):
         g = self.game
         s = {"me": p, "names": self.names, "log": self.log, "host": next(iter(self.socks), None),
-             "lobby": list(self.socks)}
+             "lobby": list(self.socks), "avatars": self.avatars}
         if g:
             mine = p in g.hands
             s["game"] = {
@@ -103,6 +104,8 @@ async def socket(request):
         return ws
     room = rooms.setdefault(key, Room())
     room.names[p], room.socks[p] = name, ws
+    av = hello.get("avatar")
+    room.avatars[p] = [v if isinstance(v, int) and 0 <= v < 10 else 0 for v in av[:4]] if isinstance(av, list) else [0, 0, 0, 0]
     await room.broadcast()
     async for msg in ws:
         if msg.type != WSMsgType.TEXT:
